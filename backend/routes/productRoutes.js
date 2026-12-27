@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const { parseProduct, getProductMedia } = require("../utils/productMedia");
 const {
     getAllProducts,
     getAllProductsAdmin,
@@ -18,8 +19,9 @@ const noStoreCache = require("../middleware/noStoreCache");
 router.get("/", getAllProducts);
 router.get("/admin", adminAuth, noStoreCache, getAllProductsAdmin); // FIX: адмінка бачить і неактивні товари
 
-router.post("/", adminAuth, createProduct);
-router.put("/:id", adminAuth, updateProduct);
+router.get("/media/:key", getProductMedia);
+router.post("/", adminAuth, parseProduct, createProduct);
+router.put("/:id", adminAuth, parseProduct, updateProduct);
 router.delete("/:id", adminAuth, deleteProduct);
 
 module.exports = router;

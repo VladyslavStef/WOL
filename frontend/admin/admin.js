@@ -143,11 +143,47 @@ const updateCategoryImagePreview = wireImagePreview(
     document.getElementById("categoryImagePreview")
 );
 
-const updateProductImagePreview = wireImagePreview(
-    document.getElementById("productImageUrlInput"),
-    document.getElementById("productImagePreview")
-);
+function productMediaPicker(slot) {
+    const input = document.getElementById("product" + slot + "Input");
+    const preview = document.getElementById("product" + slot + "Preview");
+    const clear = document.getElementById("product" + slot + "Clear");
+    let saved = "";
+    let removed = false;
+    let objectUrl;
 
+    function render() {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        const file = input.files[0];
+        objectUrl = file ? URL.createObjectURL(file) : null;
+        const src = objectUrl || (removed ? "" : saved);
+        if (src) preview.src = src;
+        else preview.removeAttribute("src");
+        preview.classList.toggle("is-hidden", !src);
+        clear.classList.toggle("is-hidden", !src && !saved);
+        clear.textContent = file ? "Скасувати вибір" : removed ? "Відновити" : "Прибрати";
+    }
+
+    input.addEventListener("change", render);
+    clear.addEventListener("click", () => {
+        if (input.files.length) input.value = "";
+        else removed = !removed;
+        render();
+    });
+
+    return {
+        reset(url = "") {
+            input.value = "";
+            saved = url;
+            removed = false;
+            render();
+        },
+        get file() { return input.files[0]; },
+        get deleted() { return removed && !input.files.length; }
+    };
+}
+
+const productPhoto = productMediaPicker("Image");
+const productIcon = productMediaPicker("Icon");
 
 // ========================================
 // ПІДТВЕРДЖЕННЯ ДЕСТРУКТИВНИХ ДІЙ (Пункт 5)
@@ -858,14 +894,12 @@ const fillFormForEdit = function (product) {
     createProductForm.pricing_mode.value = product.pricingMode || "";
     createProductForm.stock.value = (product.stock === null || product.stock === undefined) ? "" : product.stock;
     createProductForm.sort_order.value = product.sortOrder ?? 0;
-    createProductForm.image_url.value = product.image || "";
-    createProductForm.icon_url.value = product.icon || "";
+    productPhoto.reset(product.image);
+    productIcon.reset(product.icon);
     createProductForm.slug.value = product.slug || "";
     createProductForm.sku.value = product.sku || "";
     createProductForm.alt.value = product.alt || "";
     createProductForm.is_active.checked = Boolean(product.isActive);
-
-    updateProductImagePreview();
 
     productEditingBanner.classList.remove("is-hidden");
     productEditingName.textContent = product.title;
@@ -881,7 +915,8 @@ const resetProductForm = function () {
     editingProductId = null;
     createProductForm.reset();
     createProductForm.category_id.value = ""; // назад до "— Оберіть категорію —"
-    updateProductImagePreview();
+    productPhoto.reset();
+    productIcon.reset();
 
     productEditingBanner.classList.add("is-hidden");
     productFormSummary.textContent = "+ Додати товар";
@@ -909,8 +944,8 @@ const buildProductPayload = function (formData) {
         pricing_mode: pricingMode ? pricingMode : null,
         stock: formData.get("stock") !== "" ? Number(formData.get("stock")) : null,
         sort_order: Number(formData.get("sort_order") || 0),
-        image_url: formData.get("image_url") || null,
-        icon_url: formData.get("icon_url") || null,
+        ...(productPhoto.deleted ? { image_url: null } : {}),
+        ...(productIcon.deleted ? { icon_url: null } : {}),
         slug: formData.get("slug") || undefined,
         sku: formData.get("sku") || null,
         alt: formData.get("alt") || null,
@@ -942,6 +977,16 @@ createProductForm.addEventListener("submit", async (event) => {
         return;
     }
 
+    const files = { image: productPhoto.file, icon: productIcon.file };
+    const selected = Object.values(files).filter(Boolean);
+    if (selected.some(file => !["image/jpeg", "image/png", "image/webp"].includes(file.type))) {
+        createProductError.textContent = "Оберіть файл JPG, PNG або WebP.";
+        return;
+    }
+    if (selected.reduce((size, file) => size + file.size, 0) > 4 * 1024 * 1024) {
+        createProductError.textContent = "Фото та іконка разом мають бути до 4 МБ.";
+        return;
+    }
     const isEditing = Boolean(editingProductId);
 
     createProductSubmitButton.disabled = true;
@@ -949,9 +994,9 @@ createProductForm.addEventListener("submit", async (event) => {
 
     try {
         if (isEditing) {
-            await adminUpdateProduct(editingProductId, payload);
+            await adminUpdateProduct(editingProductId, payload, files);
         } else {
-            await adminCreateProduct(payload);
+            await adminCreateProduct(payload, files);
         }
 
         showUserMessage({

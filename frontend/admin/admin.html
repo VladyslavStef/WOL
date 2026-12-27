@@ -211,11 +211,23 @@
               <input type="number" name="stock" min="0"
             /></label>
 
-            <label>
-              URL зображення
-              <input type="text" name="image_url" id="productImageUrlInput" />
-            </label>
-            <img class="admin-image-preview is-hidden" id="productImagePreview" alt="Прев'ю зображення товару" />
+            <div class="product-media-group">
+              <div class="product-media">
+                <label>Фото товару
+                  <input type="file" id="productImageInput" accept="image/jpeg,image/png,image/webp" aria-describedby="productMediaHint" />
+                </label>
+                <img class="admin-image-preview is-hidden" id="productImagePreview" alt="Фото товару" />
+                <button type="button" id="productImageClear" class="is-hidden">Прибрати</button>
+              </div>
+              <div class="product-media">
+                <label>Іконка товару (необов’язково)
+                  <input type="file" id="productIconInput" accept="image/jpeg,image/png,image/webp" aria-describedby="productMediaHint" />
+                </label>
+                <img class="admin-image-preview is-hidden" id="productIconPreview" alt="Іконка товару (необов’язково)" />
+                <button type="button" id="productIconClear" class="is-hidden">Прибрати</button>
+              </div>
+              <p class="admin-note" id="productMediaHint">JPG, PNG або WebP. Загальний розмір файлів — до 4 МБ.</p>
+            </div>
 
             <label class="admin-checkbox">
               <input type="checkbox" name="is_active" checked /> Активний
@@ -233,7 +245,6 @@
               /></label>
               <label>Артикул (SKU) <input type="text" name="sku" /></label>
               <label>Alt (для зображення) <input type="text" name="alt" /></label>
-              <label>URL іконки <input type="text" name="icon_url" /></label>
 
               <label>
                 Група каталогу
