@@ -61,6 +61,7 @@ exports.getGalleryPhotoFile = async (req, res) => {
         }
 
         res.set({
+            "Cross-Origin-Resource-Policy": "cross-origin",
             "Cache-Control": "public, max-age=86400",
             "Content-Disposition": `inline; filename="${photo.file_name}"`,
             "X-Content-Type-Options": "nosniff"

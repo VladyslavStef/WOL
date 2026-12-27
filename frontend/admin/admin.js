@@ -143,11 +143,12 @@ const updateCategoryImagePreview = wireImagePreview(
     document.getElementById("categoryImagePreview")
 );
 
-const productFileLimit = 32 * 1024 * 1024;
+const uploadImageTypes = ["image/jpeg", "image/png", "image/webp"];
+const imageFileLimit = 32 * 1024 * 1024;
 // Leave room for multipart headers and product fields in a Vercel request.
-const productUploadBudget = 4 * 1024 * 1024;
+const imageUploadBudget = 4 * 1024 * 1024;
 
-async function fitProductImage(file, budget) {
+async function fitUploadImage(file, budget) {
     if (!file || file.size <= budget) return file;
     const bitmap = await createImageBitmap(file);
     const canvas = document.createElement("canvas");
@@ -163,7 +164,8 @@ async function fitProductImage(file, budget) {
             const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", 0.9));
             if (blob && blob.size > 0 && blob.size <= budget) {
                 const ext = blob.type === "image/webp" ? "webp" : "png";
-                return new File([blob], "product." + ext, { type: blob.type });
+                const name = file.name.replace(/\.[^.]*$/, "") || "image";
+                return new File([blob], name + "." + ext, { type: blob.type });
             }
             scale *= blob?.size ? Math.min(0.9, 0.96 * Math.sqrt(budget / blob.size)) : 0.8;
         }
@@ -175,11 +177,11 @@ async function fitProductImage(file, budget) {
 }
 
 async function prepareProductFiles({ image, icon }) {
-    if ((image?.size || 0) + (icon?.size || 0) <= productUploadBudget) return { image, icon };
+    if ((image?.size || 0) + (icon?.size || 0) <= imageUploadBudget) return { image, icon };
     // Process sequentially to avoid decoding two large images at the same time.
-    const iconBudget = productUploadBudget - Math.min(image?.size || 0, 3 * 1024 * 1024);
-    const preparedIcon = await fitProductImage(icon, iconBudget);
-    const preparedImage = await fitProductImage(image, productUploadBudget - (preparedIcon?.size || 0));
+    const iconBudget = imageUploadBudget - Math.min(image?.size || 0, 3 * 1024 * 1024);
+    const preparedIcon = await fitUploadImage(icon, iconBudget);
+    const preparedImage = await fitUploadImage(image, imageUploadBudget - (preparedIcon?.size || 0));
     return { image: preparedImage, icon: preparedIcon };
 }
 
@@ -194,7 +196,7 @@ function productMediaPicker(slot) {
     function render() {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         const file = input.files[0];
-        const tooLarge = file && file.size > productFileLimit;
+        const tooLarge = file && file.size > imageFileLimit;
         input.setCustomValidity(tooLarge ? "Оберіть файл розміром до 32 МБ." : "");
         objectUrl = file && !tooLarge ? URL.createObjectURL(file) : null;
         const src = objectUrl || (removed ? "" : saved);
@@ -1021,11 +1023,11 @@ createProductForm.addEventListener("submit", async (event) => {
 
     const files = { image: productPhoto.file, icon: productIcon.file };
     const selected = Object.values(files).filter(Boolean);
-    if (selected.some(file => !["image/jpeg", "image/png", "image/webp"].includes(file.type))) {
+    if (selected.some(file => !uploadImageTypes.includes(file.type))) {
         createProductError.textContent = "Оберіть файл JPG, PNG або WebP.";
         return;
     }
-    if (selected.some(file => file.size > productFileLimit)) {
+    if (selected.some(file => file.size > imageFileLimit)) {
         createProductError.textContent = "Кожен файл має бути розміром до 32 МБ.";
         return;
     }
@@ -1038,7 +1040,7 @@ createProductForm.addEventListener("submit", async (event) => {
     try {
         let prepared;
         try {
-            if (selected.reduce((sum, file) => sum + file.size, 0) > productUploadBudget) {
+            if (selected.reduce((sum, file) => sum + file.size, 0) > imageUploadBudget) {
                 createProductSubmitButton.textContent = "Оптимізуємо зображення…";
             }
             prepared = await prepareProductFiles(files);
@@ -1094,7 +1096,9 @@ const renderGalleryPhotos = function (photos) {
         card.className = "admin-gallery-card";
 
         const image = document.createElement("img");
-        image.src = photo.imageUrl;
+        image.src = photo.imageUrl?.startsWith("/gallery/")
+            ? new URL(photo.imageUrl, API_BASE_URL || window.location.origin).href
+            : photo.imageUrl;
         image.alt = photo.fileName || "Фото галереї";
         image.loading = "lazy";
 
@@ -1161,15 +1165,13 @@ galleryUploadForm.addEventListener("submit", async (event) => {
         return;
     }
 
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
-
-    if (!allowedTypes.includes(file.type)) {
+    if (!uploadImageTypes.includes(file.type)) {
         galleryUploadError.textContent = "Підтримуються лише JPG, PNG або WebP.";
         return;
     }
 
-    if (file.size > 8 * 1024 * 1024) {
-        galleryUploadError.textContent = "Фото має бути до 8 МБ.";
+    if (file.size > imageFileLimit) {
+        galleryUploadError.textContent = "Оберіть фото розміром до 32 МБ.";
         return;
     }
 
@@ -1178,8 +1180,18 @@ galleryUploadForm.addEventListener("submit", async (event) => {
     galleryUploadButton.textContent = "Завантажуємо...";
 
     try {
-        await adminUploadGalleryPhoto(file);
-        galleryUploadForm.reset();
+        let prepared;
+        try {
+            if (file.size > imageUploadBudget) galleryUploadButton.textContent = "Оптимізуємо фото…";
+            prepared = await fitUploadImage(file, imageUploadBudget);
+        } catch {
+            galleryUploadError.textContent = "Не вдалося обробити фото. Спробуйте інший файл JPG, PNG або WebP.";
+            return;
+        }
+        if (file !== galleryPhotoInput.files[0]) return;
+        galleryUploadButton.textContent = "Завантажуємо…";
+        await adminUploadGalleryPhoto(prepared);
+        if (file === galleryPhotoInput.files[0]) galleryUploadForm.reset();
         showUserMessage({ type: "success", message: "Фото додано до галереї." });
         loadGalleryPhotos();
     } catch (error) {
