@@ -321,11 +321,13 @@
               <input
                 type="file"
                 id="galleryPhotoInput"
+                aria-describedby="galleryPhotoHint"
                 accept="image/jpeg,image/png,image/webp"
                 required
               />
             </label>
-            <p class="admin-note admin-gallery-note">
+            <p class="admin-note admin-gallery-note" id="galleryPhotoHint">
+              Рекомендований розмір фото — <strong>1905 × 600 пікселів</strong>.<br />
               JPG, PNG або WebP, до 8 МБ. Фото зберігається в базі даних і не зникне після deploy.
             </p>
             <span class="admin-error" id="galleryUploadError"></span>
