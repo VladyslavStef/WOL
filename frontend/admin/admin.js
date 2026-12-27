@@ -143,6 +143,46 @@ const updateCategoryImagePreview = wireImagePreview(
     document.getElementById("categoryImagePreview")
 );
 
+const productFileLimit = 32 * 1024 * 1024;
+// Leave room for multipart headers and product fields in a Vercel request.
+const productUploadBudget = 4 * 1024 * 1024;
+
+async function fitProductImage(file, budget) {
+    if (!file || file.size <= budget) return file;
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    try {
+        const ctx = canvas.getContext("2d");
+        let scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height));
+        for (let step = 0; step < 10; step++) {
+            canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+            canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            // WebP preserves transparency. Browsers without an encoder return PNG.
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", 0.9));
+            if (blob && blob.size > 0 && blob.size <= budget) {
+                const ext = blob.type === "image/webp" ? "webp" : "png";
+                return new File([blob], "product." + ext, { type: blob.type });
+            }
+            scale *= blob?.size ? Math.min(0.9, 0.96 * Math.sqrt(budget / blob.size)) : 0.8;
+        }
+        throw new Error("Image exceeds upload budget");
+    } finally {
+        bitmap.close();
+        canvas.width = canvas.height = 0;
+    }
+}
+
+async function prepareProductFiles({ image, icon }) {
+    if ((image?.size || 0) + (icon?.size || 0) <= productUploadBudget) return { image, icon };
+    // Process sequentially to avoid decoding two large images at the same time.
+    const iconBudget = productUploadBudget - Math.min(image?.size || 0, 3 * 1024 * 1024);
+    const preparedIcon = await fitProductImage(icon, iconBudget);
+    const preparedImage = await fitProductImage(image, productUploadBudget - (preparedIcon?.size || 0));
+    return { image: preparedImage, icon: preparedIcon };
+}
+
 function productMediaPicker(slot) {
     const input = document.getElementById("product" + slot + "Input");
     const preview = document.getElementById("product" + slot + "Preview");
@@ -154,12 +194,14 @@ function productMediaPicker(slot) {
     function render() {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         const file = input.files[0];
-        objectUrl = file ? URL.createObjectURL(file) : null;
+        const tooLarge = file && file.size > productFileLimit;
+        input.setCustomValidity(tooLarge ? "Оберіть файл розміром до 32 МБ." : "");
+        objectUrl = file && !tooLarge ? URL.createObjectURL(file) : null;
         const src = objectUrl || (removed ? "" : saved);
         if (src) preview.src = src;
         else preview.removeAttribute("src");
         preview.classList.toggle("is-hidden", !src);
-        clear.classList.toggle("is-hidden", !src && !saved);
+        clear.classList.toggle("is-hidden", !src && !saved && !file);
         clear.textContent = file ? "Скасувати вибір" : removed ? "Відновити" : "Прибрати";
     }
 
@@ -983,20 +1025,33 @@ createProductForm.addEventListener("submit", async (event) => {
         createProductError.textContent = "Оберіть файл JPG, PNG або WebP.";
         return;
     }
-    if (selected.reduce((size, file) => size + file.size, 0) > 4 * 1024 * 1024) {
-        createProductError.textContent = "Фото та іконка разом мають бути до 4 МБ.";
+    if (selected.some(file => file.size > productFileLimit)) {
+        createProductError.textContent = "Кожен файл має бути розміром до 32 МБ.";
         return;
     }
-    const isEditing = Boolean(editingProductId);
+    const productId = editingProductId;
+    const isEditing = Boolean(productId);
 
     createProductSubmitButton.disabled = true;
     createProductSubmitButton.textContent = "Зберігаємо...";
 
     try {
+        let prepared;
+        try {
+            if (selected.reduce((sum, file) => sum + file.size, 0) > productUploadBudget) {
+                createProductSubmitButton.textContent = "Оптимізуємо зображення…";
+            }
+            prepared = await prepareProductFiles(files);
+        } catch {
+            createProductError.textContent = "Не вдалося обробити зображення. Спробуйте інший файл JPG, PNG або WebP.";
+            return;
+        }
+        if (productId !== editingProductId || files.image !== productPhoto.file || files.icon !== productIcon.file) return;
+        createProductSubmitButton.textContent = "Зберігаємо...";
         if (isEditing) {
-            await adminUpdateProduct(editingProductId, payload, files);
+            await adminUpdateProduct(productId, payload, prepared);
         } else {
-            await adminCreateProduct(payload, files);
+            await adminCreateProduct(payload, prepared);
         }
 
         showUserMessage({
