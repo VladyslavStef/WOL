@@ -188,103 +188,109 @@ const initMobileStory = function () {
 // DESKTOP SLIDER
 // ========================================
 
-const initDesktopSlider = function () {
-    const slideButton = document.querySelector(".slider__button");
-    const currentSlide = document.querySelector(
-        ".slider__photos-item:not(.slider__photos-item--next)"
-    );
-    const nextSlide = document.querySelector(".slider__photos-item--next");
+const initDesktopSlider = function (photosReady) {
+    const button = document.querySelector(".slider__button");
+    const current = document.querySelector(".slider__photos-item:not(.slider__photos-item--next)");
+    const next = document.querySelector(".slider__photos-item--next");
+    if (!button || !current || !next) return;
 
-    if (!slideButton || !currentSlide || !nextSlide || allPhotos.length === 0) {
-        return;
+    let index = 0;
+    let ready = false;
+    let busy = false;
+    let pending = 0;
+    let autoTimer;
+
+    const scheduleAuto = () => {
+        clearTimeout(autoTimer);
+        if (ready && !busy && !mobileGalleryQuery.matches && allPhotos.length > 1) {
+            autoTimer = setTimeout(advance, 4000);
+        }
+    };
+
+    const loadNext = (url) => new Promise((resolve) => {
+        const finish = (ok) => {
+            clearTimeout(timer);
+            next.onload = next.onerror = null;
+            resolve(ok);
+        };
+        const timer = setTimeout(() => finish(false), 5000);
+        next.onload = () => finish(true);
+        next.onerror = () => finish(false);
+        next.src = url;
+        if (next.complete && next.naturalWidth > 0) finish(true);
+    });
+
+    const transition = () => new Promise((resolve) => {
+        const finish = () => {
+            clearTimeout(timer);
+            current.removeEventListener("transitionend", onEnd);
+            resolve();
+        };
+        const onEnd = (event) => {
+            if (event.target === current && event.propertyName === "transform") finish();
+        };
+        // Also finish if a resize hides the slide or CSS transitions are disabled.
+        const timer = setTimeout(finish, 450);
+        current.addEventListener("transitionend", onEnd);
+        next.classList.remove("slider__photos-item--next");
+        current.classList.add("slider__photos-item--out");
+    });
+
+    async function advance() {
+        clearTimeout(autoTimer);
+        busy = true;
+        try {
+            // Try each alternative once, even if the first URL is unavailable.
+            for (let offset = 1; offset < allPhotos.length; offset++) {
+                const candidate = (index + offset) % allPhotos.length;
+                if (!await loadNext(allPhotos[candidate])) continue;
+
+                await transition();
+                index = candidate;
+                const instant = "slider__photos-item--no-transition";
+                current.classList.add(instant);
+                next.classList.add(instant);
+                current.src = next.src;
+                current.alt = "Лавандове поле — фото " + (index + 1);
+                current.classList.remove("slider__photos-item--out");
+                next.classList.add("slider__photos-item--next");
+                // Commit the reset before starting a queued transition.
+                void current.offsetWidth;
+                current.classList.remove(instant);
+                next.classList.remove(instant);
+                return;
+            }
+            pending = 0;
+            console.warn("Не вдалося завантажити наступне фото галереї");
+        } finally {
+            busy = false;
+            drainQueue();
+        }
     }
 
-    let currentSlideIndex = 0;
-    let isAnimating = false;
-    let autoSlideInterval = null;
-    let transitionTimer = null;
-    currentSlide.src = allPhotos[currentSlideIndex];
-
-    const getNextIndex = function () {
-        return (currentSlideIndex + 1) % allPhotos.length;
-    };
-
-    const finishTransition = function () {
-        if (!isAnimating) {
-            return;
+    function drainQueue() {
+        if (!ready || busy) return;
+        if (mobileGalleryQuery.matches || allPhotos.length < 2) pending = 0;
+        if (pending > 0) {
+            pending--;
+            advance();
+        } else {
+            scheduleAuto();
         }
+    }
 
-        clearTimeout(transitionTimer);
-        transitionTimer = null;
-
-        const nextIndex = getNextIndex();
-        currentSlide.classList.add("slider__photos-item--no-transition");
-        nextSlide.classList.add("slider__photos-item--no-transition");
-        currentSlide.src = nextSlide.src;
-        currentSlideIndex = nextIndex;
-        currentSlide.classList.remove("slider__photos-item--out");
-        nextSlide.classList.add("slider__photos-item--next");
-
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-            currentSlide.classList.remove("slider__photos-item--no-transition");
-            nextSlide.classList.remove("slider__photos-item--no-transition");
-        }));
-
-        isAnimating = false;
-    };
-
-    const switchSlide = function () {
-        if (isAnimating || allPhotos.length < 2) {
-            return;
-        }
-
-        isAnimating = true;
-        const cleanup = function () {
-            nextSlide.removeEventListener("load", startTransition);
-            nextSlide.removeEventListener("error", handleError);
-            clearTimeout(transitionTimer);
-        };
-
-        const startTransition = function () {
-            cleanup();
-            nextSlide.classList.remove("slider__photos-item--next");
-            currentSlide.classList.add("slider__photos-item--out");
-            transitionTimer = setTimeout(finishTransition, 450);
-        };
-
-        const handleError = function () {
-            cleanup();
-            isAnimating = false;
-            console.warn("Не вдалося завантажити фото:", nextSlide.src);
-        };
-
-        nextSlide.addEventListener("load", startTransition);
-        nextSlide.addEventListener("error", handleError);
-        transitionTimer = setTimeout(handleError, 10000);
-        nextSlide.src = allPhotos[getNextIndex()];
-
-        if (nextSlide.complete && nextSlide.naturalWidth > 0) {
-            startTransition();
-        }
-    };
-
-    currentSlide.addEventListener("transitionend", (event) => {
-        if (event.target === currentSlide && event.propertyName === "transform") {
-            finishTransition();
-        }
+    // Register immediately so clicks during the initial API request are retained.
+    button.addEventListener("click", () => {
+        pending++;
+        drainQueue();
     });
-
-    const restartAutoSlide = function () {
-        clearInterval(autoSlideInterval);
-        autoSlideInterval = setInterval(switchSlide, 4000);
-    };
-
-    slideButton.addEventListener("click", () => {
-        switchSlide();
-        restartAutoSlide();
+    mobileGalleryQuery.addEventListener("change", drainQueue);
+    photosReady.then(() => {
+        ready = true;
+        current.src = allPhotos[0];
+        button.disabled = allPhotos.length < 2;
+        drainQueue();
     });
-
-    restartAutoSlide();
 };
 
 // ========================================
@@ -358,16 +364,17 @@ const initGalleryModal = function () {
 };
 
 const initPhotoGallery = async function () {
-    allPhotos = await loadGalleryPhotos();
-    console.log("Gallery photos:", allPhotos);
-    console.log("Photos count:", allPhotos.length);
+    const photosReady = loadGalleryPhotos().then((photos) => {
+        allPhotos = photos;
+    });
+    initDesktopSlider(photosReady);
+    await photosReady;
 
     if (mobileGalleryQuery.matches) {
         initMobileStory();
     } else {
-        initDesktopSlider();
+        mobileGalleryQuery.addEventListener("change", initMobileStory, { once: true });
     }
-
     initGalleryModal();
 };
 
