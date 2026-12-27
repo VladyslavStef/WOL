@@ -204,7 +204,6 @@ const initDesktopSlider = function (photosReady) {
     let busy = false;
     let requestedBeforeReady = false;
     let autoTimer;
-    let finishAutoTransition = null;
     let manualRequested = false;
 
     const scheduleAuto = () => {
@@ -237,9 +236,14 @@ const initDesktopSlider = function (photosReady) {
     });
 
     const transition = () => new Promise((resolve) => {
+        // Start as soon as the image is ready. Keep autoplay at its CSS speed.
+        const duration = manualRequested ? 200 : 400;
+        if (manualRequested) {
+            current.style.transitionDuration = next.style.transitionDuration = duration + "ms";
+        }
         const finish = () => {
             clearTimeout(timer);
-            finishAutoTransition = null;
+            current.style.transitionDuration = next.style.transitionDuration = "";
             current.removeEventListener("transitionend", onEnd);
             resolve();
         };
@@ -247,8 +251,7 @@ const initDesktopSlider = function (photosReady) {
             if (event.target === current && event.propertyName === "transform") finish();
         };
         // Also finish if a resize hides the slide or CSS transitions are disabled.
-        finishAutoTransition = finish;
-        const timer = setTimeout(finish, 450);
+        const timer = setTimeout(finish, duration + 50);
         current.addEventListener("transitionend", onEnd);
         next.classList.remove("slider__photos-item--next");
         current.classList.add("slider__photos-item--out");
@@ -266,7 +269,7 @@ const initDesktopSlider = function (photosReady) {
                 const candidate = (index + offset) % allPhotos.length;
                 if (!await loadNext(allPhotos[candidate])) continue;
 
-                if (!manualRequested) await transition();
+                await transition();
 
                 // Reveal the loaded element itself. Reuse the old one for preloading.
                 const instant = "slider__photos-item--no-transition";
@@ -293,12 +296,11 @@ const initDesktopSlider = function (photosReady) {
         }
     }
 
-    function showNextNow() {
+    function requestManualSlide() {
         if (mobileGalleryQuery.matches || allPhotos.length < 2) return;
         manualRequested = true;
-        // Complete an autoplay step immediately, without queuing a second step.
-        if (busy) finishAutoTransition?.();
-        else advance();
+        // Let an active animation finish without skipping or queuing more photos.
+        if (!busy) advance();
     }
 
     button.addEventListener("click", () => {
@@ -306,7 +308,7 @@ const initDesktopSlider = function (photosReady) {
             requestedBeforeReady = true;
             return;
         }
-        showNextNow();
+        requestManualSlide();
     });
     mobileGalleryQuery.addEventListener("change", () => {
         requestedBeforeReady = false;
@@ -318,7 +320,7 @@ const initDesktopSlider = function (photosReady) {
         current.src = allPhotos[0];
         button.disabled = allPhotos.length < 2;
         preloadNext();
-        if (requestedBeforeReady) showNextNow();
+        if (requestedBeforeReady) requestManualSlide();
         else scheduleAuto();
     });
 };
