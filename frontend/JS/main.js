@@ -195,8 +195,8 @@ const initMobileStory = function () {
 
 const initDesktopSlider = function (photosReady) {
     const button = document.querySelector(".slider__button");
-    const current = document.querySelector(".slider__photos-item:not(.slider__photos-item--next)");
-    const next = document.querySelector(".slider__photos-item--next");
+    let current = document.querySelector(".slider__photos-item:not(.slider__photos-item--next)");
+    let next = document.querySelector(".slider__photos-item--next");
     if (!button || !current || !next) return;
 
     let index = 0;
@@ -204,6 +204,8 @@ const initDesktopSlider = function (photosReady) {
     let busy = false;
     let requestedBeforeReady = false;
     let autoTimer;
+    let finishAutoTransition = null;
+    let manualRequested = false;
 
     const scheduleAuto = () => {
         clearTimeout(autoTimer);
@@ -237,6 +239,7 @@ const initDesktopSlider = function (photosReady) {
     const transition = () => new Promise((resolve) => {
         const finish = () => {
             clearTimeout(timer);
+            finishAutoTransition = null;
             current.removeEventListener("transitionend", onEnd);
             resolve();
         };
@@ -244,6 +247,7 @@ const initDesktopSlider = function (photosReady) {
             if (event.target === current && event.propertyName === "transform") finish();
         };
         // Also finish if a resize hides the slide or CSS transitions are disabled.
+        finishAutoTransition = finish;
         const timer = setTimeout(finish, 450);
         current.addEventListener("transitionend", onEnd);
         next.classList.remove("slider__photos-item--next");
@@ -262,16 +266,18 @@ const initDesktopSlider = function (photosReady) {
                 const candidate = (index + offset) % allPhotos.length;
                 if (!await loadNext(allPhotos[candidate])) continue;
 
-                await transition();
-                index = candidate;
+                if (!manualRequested) await transition();
+
+                // Reveal the loaded element itself. Reuse the old one for preloading.
                 const instant = "slider__photos-item--no-transition";
                 current.classList.add(instant);
                 next.classList.add(instant);
-                current.src = next.src;
-                current.alt = "Лавандове поле — фото " + (index + 1);
+                index = candidate;
+                next.alt = "Лавандове поле — фото " + (index + 1);
+                next.classList.remove("slider__photos-item--next");
                 current.classList.remove("slider__photos-item--out");
-                next.classList.add("slider__photos-item--next");
-                // Commit the reset before re-enabling transitions.
+                current.classList.add("slider__photos-item--next");
+                [current, next] = [next, current];
                 void current.offsetWidth;
                 current.classList.remove(instant);
                 next.classList.remove(instant);
@@ -279,6 +285,7 @@ const initDesktopSlider = function (photosReady) {
             }
             console.warn("Не вдалося завантажити наступне фото галереї");
         } finally {
+            manualRequested = false;
             busy = false;
             button.removeAttribute("aria-busy");
             preloadNext();
@@ -286,12 +293,20 @@ const initDesktopSlider = function (photosReady) {
         }
     }
 
+    function showNextNow() {
+        if (mobileGalleryQuery.matches || allPhotos.length < 2) return;
+        manualRequested = true;
+        // Complete an autoplay step immediately, without queuing a second step.
+        if (busy) finishAutoTransition?.();
+        else advance();
+    }
+
     button.addEventListener("click", () => {
         if (!ready) {
             requestedBeforeReady = true;
             return;
         }
-        advance();
+        showNextNow();
     });
     mobileGalleryQuery.addEventListener("change", () => {
         requestedBeforeReady = false;
@@ -303,7 +318,7 @@ const initDesktopSlider = function (photosReady) {
         current.src = allPhotos[0];
         button.disabled = allPhotos.length < 2;
         preloadNext();
-        if (requestedBeforeReady) advance();
+        if (requestedBeforeReady) showNextNow();
         else scheduleAuto();
     });
 };
