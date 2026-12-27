@@ -80,7 +80,12 @@ const loadGalleryPhotos = async function () {
             ))
         ]);
         const photoUrls = (response.data || [])
-            .map((photo) => photo.imageUrl)
+            .map(({ imageUrl }) => {
+                // Uploaded files live on the API host, seed photos on the frontend.
+                return imageUrl?.startsWith("/gallery/")
+                    ? new URL(imageUrl, API_BASE_URL || window.location.origin).href
+                    : imageUrl;
+            })
             .filter(Boolean);
 
         if (photoUrls.length > 0) {
@@ -197,13 +202,22 @@ const initDesktopSlider = function (photosReady) {
     let index = 0;
     let ready = false;
     let busy = false;
-    let pending = 0;
+    let requestedBeforeReady = false;
     let autoTimer;
 
     const scheduleAuto = () => {
         clearTimeout(autoTimer);
         if (ready && !busy && !mobileGalleryQuery.matches && allPhotos.length > 1) {
             autoTimer = setTimeout(advance, 4000);
+        }
+    };
+
+    // Warm the hidden slide while the current photo is visible.
+    const preloadNext = () => {
+        if (!ready || busy || mobileGalleryQuery.matches || allPhotos.length < 2) return;
+        const url = allPhotos[(index + 1) % allPhotos.length];
+        if (next.getAttribute("src") !== url || (next.complete && !next.naturalWidth)) {
+            next.src = url;
         }
     };
 
@@ -216,8 +230,8 @@ const initDesktopSlider = function (photosReady) {
         const timer = setTimeout(() => finish(false), 5000);
         next.onload = () => finish(true);
         next.onerror = () => finish(false);
-        next.src = url;
-        if (next.complete && next.naturalWidth > 0) finish(true);
+        if (next.getAttribute("src") !== url) next.src = url;
+        if (next.complete) finish(next.naturalWidth > 0);
     });
 
     const transition = () => new Promise((resolve) => {
@@ -237,8 +251,11 @@ const initDesktopSlider = function (photosReady) {
     });
 
     async function advance() {
+        // A click during an active load or transition belongs to that same step.
+        if (busy || mobileGalleryQuery.matches || allPhotos.length < 2) return;
         clearTimeout(autoTimer);
         busy = true;
+        button.setAttribute("aria-busy", "true");
         try {
             // Try each alternative once, even if the first URL is unavailable.
             for (let offset = 1; offset < allPhotos.length; offset++) {
@@ -254,42 +271,40 @@ const initDesktopSlider = function (photosReady) {
                 current.alt = "Лавандове поле — фото " + (index + 1);
                 current.classList.remove("slider__photos-item--out");
                 next.classList.add("slider__photos-item--next");
-                // Commit the reset before starting a queued transition.
+                // Commit the reset before re-enabling transitions.
                 void current.offsetWidth;
                 current.classList.remove(instant);
                 next.classList.remove(instant);
                 return;
             }
-            pending = 0;
             console.warn("Не вдалося завантажити наступне фото галереї");
         } finally {
             busy = false;
-            drainQueue();
-        }
-    }
-
-    function drainQueue() {
-        if (!ready || busy) return;
-        if (mobileGalleryQuery.matches || allPhotos.length < 2) pending = 0;
-        if (pending > 0) {
-            pending--;
-            advance();
-        } else {
+            button.removeAttribute("aria-busy");
+            preloadNext();
             scheduleAuto();
         }
     }
 
-    // Register immediately so clicks during the initial API request are retained.
     button.addEventListener("click", () => {
-        pending++;
-        drainQueue();
+        if (!ready) {
+            requestedBeforeReady = true;
+            return;
+        }
+        advance();
     });
-    mobileGalleryQuery.addEventListener("change", drainQueue);
+    mobileGalleryQuery.addEventListener("change", () => {
+        requestedBeforeReady = false;
+        preloadNext();
+        scheduleAuto();
+    });
     photosReady.then(() => {
         ready = true;
         current.src = allPhotos[0];
         button.disabled = allPhotos.length < 2;
-        drainQueue();
+        preloadNext();
+        if (requestedBeforeReady) advance();
+        else scheduleAuto();
     });
 };
 
