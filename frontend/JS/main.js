@@ -73,7 +73,12 @@ const mobileGalleryQuery = window.matchMedia("(max-width: 768px)");
 
 const loadGalleryPhotos = async function () {
     try {
-        const response = await fetchGalleryPhotos();
+        const response = await Promise.race([
+            fetchGalleryPhotos(),
+            new Promise((_, reject) => setTimeout(
+                () => reject(new Error("Gallery API timeout")), 5000
+            ))
+        ]);
         const photoUrls = (response.data || [])
             .map((photo) => photo.imageUrl)
             .filter(Boolean);
@@ -197,6 +202,7 @@ const initDesktopSlider = function () {
     let currentSlideIndex = 0;
     let isAnimating = false;
     let autoSlideInterval = null;
+    let transitionTimer = null;
     currentSlide.src = allPhotos[currentSlideIndex];
 
     const getNextIndex = function () {
@@ -207,6 +213,9 @@ const initDesktopSlider = function () {
         if (!isAnimating) {
             return;
         }
+
+        clearTimeout(transitionTimer);
+        transitionTimer = null;
 
         const nextIndex = getNextIndex();
         currentSlide.classList.add("slider__photos-item--no-transition");
@@ -225,30 +234,42 @@ const initDesktopSlider = function () {
     };
 
     const switchSlide = function () {
-        if (isAnimating) {
+        if (isAnimating || allPhotos.length < 2) {
             return;
         }
 
         isAnimating = true;
-        nextSlide.src = allPhotos[getNextIndex()];
+        const cleanup = function () {
+            nextSlide.removeEventListener("load", startTransition);
+            nextSlide.removeEventListener("error", handleError);
+            clearTimeout(transitionTimer);
+        };
 
         const startTransition = function () {
+            cleanup();
             nextSlide.classList.remove("slider__photos-item--next");
             currentSlide.classList.add("slider__photos-item--out");
+            transitionTimer = setTimeout(finishTransition, 450);
         };
+
+        const handleError = function () {
+            cleanup();
+            isAnimating = false;
+            console.warn("Не вдалося завантажити фото:", nextSlide.src);
+        };
+
+        nextSlide.addEventListener("load", startTransition);
+        nextSlide.addEventListener("error", handleError);
+        transitionTimer = setTimeout(handleError, 10000);
+        nextSlide.src = allPhotos[getNextIndex()];
 
         if (nextSlide.complete && nextSlide.naturalWidth > 0) {
             startTransition();
-        } else {
-            nextSlide.addEventListener("load", startTransition, { once: true });
-            nextSlide.addEventListener("error", () => {
-                isAnimating = false;
-            }, { once: true });
         }
     };
 
     currentSlide.addEventListener("transitionend", (event) => {
-        if (event.target === currentSlide) {
+        if (event.target === currentSlide && event.propertyName === "transform") {
             finishTransition();
         }
     });
@@ -338,6 +359,8 @@ const initGalleryModal = function () {
 
 const initPhotoGallery = async function () {
     allPhotos = await loadGalleryPhotos();
+    console.log("Gallery photos:", allPhotos);
+    console.log("Photos count:", allPhotos.length);
 
     if (mobileGalleryQuery.matches) {
         initMobileStory();
