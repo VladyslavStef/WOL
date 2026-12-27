@@ -11,7 +11,7 @@ const apiRequest = async function (path, options = {}) {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
       headers: {
-        "Content-Type": "application/json",
+        ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
         ...(options.headers || {}),
       },
     });
@@ -55,6 +55,19 @@ const apiRequest = async function (path, options = {}) {
     throw error;
   }
 
+  // Only uploaded product assets are served from the API domain.
+  if (path === "/products" || path === "/products/admin" || path === "/categories") {
+    const items = Array.isArray(data?.data) ? data.data : [];
+    for (const item of items) {
+      for (const product of item.products || [item]) {
+        for (const field of ["image", "icon"]) {
+          if (product[field]?.startsWith("/products/media/")) {
+            product[field] = new URL(product[field], API_BASE_URL || window.location.origin).href;
+          }
+        }
+      }
+    }
+  }
   return data;
 };
 
@@ -166,17 +179,26 @@ const adminUpdateOrderStatus = function (orderId, statusPayload) {
   });
 };
 
-const adminCreateProduct = function (payload) {
+const productRequestBody = function (payload, files) {
+  if (!files?.image && !files?.icon) return JSON.stringify(payload);
+  const body = new FormData();
+  body.append("product", JSON.stringify(payload));
+  if (files.image) body.append("image", files.image);
+  if (files.icon) body.append("icon", files.icon);
+  return body;
+};
+
+const adminCreateProduct = function (payload, files) {
   return adminRequest("/products", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: productRequestBody(payload, files),
   });
 };
 
-const adminUpdateProduct = function (productId, payload) {
+const adminUpdateProduct = function (productId, payload, files) {
   return adminRequest(`/products/${productId}`, {
     method: "PUT",
-    body: JSON.stringify(payload),
+    body: productRequestBody(payload, files),
   });
 };
 

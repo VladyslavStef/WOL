@@ -2,6 +2,8 @@ const pool = require("../config/db");
 const { slugify } = require("../utils/slugify");
 const { LOW_STOCK_THRESHOLD } = require("../config/stock");
 
+const { saveProduct } = require("../utils/productMedia");
+
 function mapProduct(p) {
     return {
         id: p.id,
@@ -120,7 +122,7 @@ exports.createProduct = async (req, res) => {
     if (!slug) slug = `product-${Date.now()}`;
 
     try {
-        const result = await pool.query(`
+        const result = await saveProduct(req, `
             INSERT INTO products (
                 slug, sku, title, description, price, currency,
                 image_url, icon_url, alt, category_id, display_group, product_type, pricing_mode,
@@ -195,10 +197,11 @@ exports.updateProduct = async (req, res) => {
             }
         }
 
-        const result = await pool.query(`
+        const result = await saveProduct(req, `
             UPDATE products
             SET slug=$1, sku=$2, title=$3, description=$4, price=$5, currency=$6,
-                image_url=$7, icon_url=$8, alt=$9, category_id=$10, display_group=$11,
+                image_url=CASE WHEN $19 THEN $7 ELSE image_url END,
+                icon_url=CASE WHEN $20 THEN $8 ELSE icon_url END, alt=$9, category_id=$10, display_group=$11,
                 product_type=$12, pricing_mode=$13, stock=$14, sort_order=$15,
                 is_active=$16, updated_by_admin_id=$17
             WHERE id=$18
@@ -221,7 +224,7 @@ exports.updateProduct = async (req, res) => {
             sort_order !== undefined ? parseInt(sort_order) : existing.sort_order,
             is_active !== undefined ? Boolean(is_active) : existing.is_active,
             updated_by_admin_id,
-            id
+            id, image_url !== undefined, icon_url !== undefined
         ]);
 
         return res.status(200).json({ success: true, message: "Товар успішно оновлено", data: mapProduct(result.rows[0]) });

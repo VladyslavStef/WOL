@@ -593,3 +593,40 @@ h1, summary{
         grid-template-columns: 1fr;
     }
 }
+
+.product-media-group {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+    gap: 1rem;
+}
+
+.product-media-group .admin-note {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 1.6rem;
+}
+
+.product-media {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.7rem;
+    min-width: 0;
+}
+
+.product-media label, .product-media input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.product-media .admin-image-preview {
+    width: 12rem;
+    height: 12rem;
+    object-fit: contain;
+}
+
+.product-media button {
+    font-size: 1.6rem;
+}
