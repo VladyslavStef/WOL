@@ -87,7 +87,7 @@
         </button>
         <button type="button" class="admin-tab" data-tab="orders">
           Замовлення
-          <span class="admin-tab-count" id="ordersBadge" aria-live="polite" aria-atomic="true" title="Нові замовлення" hidden></span>
+          <span class="admin-tab-count" id="ordersBadge" aria-live="polite" aria-atomic="true" title="Непереглянуті замовлення" hidden></span>
         </button>
         <button type="button" class="admin-tab" data-tab="bookings">
           Бронювання
@@ -361,6 +361,7 @@
       <section class="admin-tab-panel" id="ordersPanel">
         <div class="admin-toolbar">
           <button type="button" id="refreshOrdersButton">Оновити список</button>
+          <span class="admin-note">Оплачені замовлення (paid) і замовлення з поверненням коштів (refunded) видаляються через місяць після зміни статусу оплати.</span>
         </div>
 
         <div class="admin-table-wrapper">

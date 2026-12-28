@@ -333,6 +333,36 @@ const bookingsBadge = document.getElementById("bookingsBadge");
 const seenKey = "wol_admin_last_booking";
 let lastSeen = 0n;
 let badgeTimer;
+let readRevision = 0;
+let savingRead = false;
+
+async function markOrdersSeen() {
+    if (savingRead || document.hidden || dashboardView.classList.contains("is-hidden") ||
+        !ordersPanel.classList.contains("is-active")) return;
+    const visible = ordersCache.filter(order => order.unread);
+    if (!visible.length) return;
+    const session = dashboardSession;
+    savingRead = true;
+    try {
+        for (let i = 0; i < visible.length; i += 500) {
+            if (session !== dashboardSession) return;
+            const ids = visible.slice(i, i + 500).map(order => String(order.id));
+            await adminRequest("/orders/admin/read", {
+                method: "POST", body: JSON.stringify({ ids })
+            });
+        }
+        if (session !== dashboardSession) return;
+        visible.forEach(order => { order.unread = false; });
+        readRevision++;
+        setBadge(ordersBadge, 0);
+        refreshBadges();
+    } catch (error) {
+        console.warn("Не вдалося позначити замовлення як переглянуті", error.message);
+    } finally {
+        savingRead = false;
+    }
+}
+
 let badgeRequest;
 let dashboardSession = 0;
 
@@ -379,12 +409,13 @@ async function refreshBadges() {
     badgeRequest = request;
     const timeout = setTimeout(() => request.abort(), 12000);
     try {
+        const revision = readRevision;
         const after = readSeenBooking();
         const { data } = await adminRequest("/orders/admin/counts?after=" + after, {
             method: "GET", signal: request.signal
         });
         if (request.signal.aborted) return;
-        setBadge(ordersBadge, data.orders);
+        if (revision === readRevision) setBadge(ordersBadge, data.unread ?? data.orders);
         statNewOrders.textContent = data.orders;
         statUpcomingBookings.textContent = data.upcoming;
         if (after === readSeenBooking()) {
@@ -396,6 +427,8 @@ async function refreshBadges() {
         if (ordersPanel.classList.contains("is-active") && !editingOrderStatus() &&
             String(data.latestOrder || "") !== String(ordersCache[0]?.id || "")) {
             loadOrders();
+        } else if (data.unread) {
+            markOrdersSeen();
         }
     } catch (error) {
         if (!request.signal.aborted) console.warn("Не вдалося оновити лічильники", error.message);
@@ -1374,9 +1407,10 @@ const loadOrders = async function () {
         if (session !== dashboardSession || request !== ordersRequest) return;
         ordersCache = response.data || [];
         const count = ordersCache.filter(order => order.status === "new").length;
-        setBadge(ordersBadge, count);
         statNewOrders.textContent = count;
         renderOrdersTable(ordersCache);
+        setBadge(ordersBadge, ordersCache.filter(order => order.unread).length);
+        markOrdersSeen();
 
     } catch (error) {
         if (session !== dashboardSession || request !== ordersRequest) return;

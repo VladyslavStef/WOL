@@ -39,20 +39,27 @@ exports.getAdminCounts = async (req, res) => {
   const { rows } = await pool.query(`
     SELECT
       (SELECT count(*)::int FROM orders WHERE status = 'new') AS orders,
+      (SELECT count(*)::int FROM orders o
+        WHERE o.status = 'new' AND NOT EXISTS (
+          SELECT 1 FROM admin_order_reads r WHERE r.admin_id = $2 AND r.order_id = o.id
+        )) AS unread,
       (SELECT max(id)::text FROM orders) AS "latestOrder",
       count(*) FILTER (WHERE id > $1::bigint)::int AS bookings,
       count(*)::int AS upcoming
     FROM bookings
     WHERE status IN ('pending', 'confirmed')
       AND booking_date >= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Kyiv')::date
-  `, [after]);
+  `, [after, req.admin.id]);
   res.json({ success: true, data: rows[0] });
 };
 
 exports.getAllOrders = async (req, res) => {
   try {
     const ordersRes = await pool.query(
-      "SELECT * FROM orders ORDER BY id DESC;",
+      `SELECT o.*, (o.status = 'new' AND r.order_id IS NULL) AS unread
+       FROM orders o LEFT JOIN admin_order_reads r
+       ON r.order_id = o.id AND r.admin_id = $1
+       ORDER BY o.id DESC`, [req.admin.id],
     );
     const orders = ordersRes.rows;
 

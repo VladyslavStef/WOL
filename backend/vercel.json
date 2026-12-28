@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/orders/cleanup", "schedule": "15 3 * * *" }
+  ]
+}
