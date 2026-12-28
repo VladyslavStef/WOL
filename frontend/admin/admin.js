@@ -94,7 +94,9 @@ let categoriesCache = [];
 let productsCache = [];
 let galleryPhotosCache = [];
 let ordersCache = [];
+let ordersRequest = 0;
 let bookingsCache = [];
+let bookingsRequest = 0;
 
 let currentCatalogEnabled = null;
 
@@ -325,6 +327,92 @@ confirmModalConfirmButton.addEventListener("click", async () => {
 // VIEW SWITCHING
 // ========================================
 
+// Tab badges. Bookings are confirmed on creation, so track the last displayed ID.
+const ordersBadge = document.getElementById("ordersBadge");
+const bookingsBadge = document.getElementById("bookingsBadge");
+const seenKey = "wol_admin_last_booking";
+let lastSeen = 0n;
+let badgeTimer;
+let badgeRequest;
+let dashboardSession = 0;
+
+function readSeenBooking() {
+    try {
+        const saved = BigInt(localStorage.getItem(seenKey) || "0");
+        if (saved > lastSeen && saved <= 9223372036854775807n) lastSeen = saved;
+    } catch { /* Storage may be disabled. Keep the in-memory value. */ }
+    return lastSeen;
+}
+
+function setBadge(badge, count) {
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+}
+
+function markBookingsSeen() {
+    if (document.hidden || !bookingsPanel.classList.contains("is-active")) return;
+    const latest = BigInt(bookingsCache[0]?.id || 0);
+    if (latest > readSeenBooking()) {
+        lastSeen = latest;
+        try { localStorage.setItem(seenKey, String(latest)); } catch { /* Session only. */ }
+    }
+    setBadge(bookingsBadge, 0);
+}
+
+function stopBadgeUpdates() {
+    clearTimeout(badgeTimer);
+    badgeRequest?.abort();
+    badgeRequest = null;
+}
+
+function editingOrderStatus() {
+    return ordersTableBody.querySelector("select:focus, button:disabled") ||
+        Array.from(ordersTableBody.querySelectorAll("select")).some(select =>
+            !select.selectedOptions[0]?.defaultSelected
+        );
+}
+
+async function refreshBadges() {
+    stopBadgeUpdates();
+    if (document.hidden || dashboardView.classList.contains("is-hidden") || !isAdminLoggedIn()) return;
+    const request = new AbortController();
+    badgeRequest = request;
+    const timeout = setTimeout(() => request.abort(), 12000);
+    try {
+        const after = readSeenBooking();
+        const { data } = await adminRequest("/orders/admin/counts?after=" + after, {
+            method: "GET", signal: request.signal
+        });
+        if (request.signal.aborted) return;
+        setBadge(ordersBadge, data.orders);
+        statNewOrders.textContent = data.orders;
+        statUpcomingBookings.textContent = data.upcoming;
+        if (after === readSeenBooking()) {
+            setBadge(bookingsBadge, data.bookings);
+            if (data.bookings && bookingsPanel.classList.contains("is-active")) loadBookings();
+        }
+
+        // Do not overwrite an administrator's unsaved status selection.
+        if (ordersPanel.classList.contains("is-active") && !editingOrderStatus() &&
+            String(data.latestOrder || "") !== String(ordersCache[0]?.id || "")) {
+            loadOrders();
+        }
+    } catch (error) {
+        if (!request.signal.aborted) console.warn("Не вдалося оновити лічильники", error.message);
+    } finally {
+        clearTimeout(timeout);
+        if (badgeRequest === request) {
+            badgeRequest = null;
+            badgeTimer = setTimeout(refreshBadges, 30000);
+        }
+    }
+}
+
+document.addEventListener("visibilitychange", refreshBadges);
+window.addEventListener("storage", event => {
+    if (event.key === seenKey) refreshBadges();
+});
+
 const showDashboard = async function () {
     loginView.classList.add("is-hidden");
     dashboardView.classList.remove("is-hidden");
@@ -333,11 +421,20 @@ const showDashboard = async function () {
     loadCategories();
     loadProducts();
     loadGalleryPhotos();
-    loadOrders();
-    loadBookings();
+    if (ordersPanel.classList.contains("is-active")) loadOrders();
+    if (bookingsPanel.classList.contains("is-active")) loadBookings();
+    refreshBadges();
 };
 
 const showLogin = function () {
+    dashboardSession++;
+    ordersTableBody.replaceChildren();
+    bookingsTableBody.replaceChildren();
+    ordersCache = [];
+    bookingsCache = [];
+    stopBadgeUpdates();
+    setBadge(ordersBadge, 0);
+    setBadge(bookingsBadge, 0);
     dashboardView.classList.add("is-hidden");
     loginView.classList.remove("is-hidden");
 };
@@ -405,6 +502,8 @@ tabs.forEach((tab) => {
         galleryPanel.classList.toggle("is-active", target === "gallery");
         ordersPanel.classList.toggle("is-active", target === "orders");
         bookingsPanel.classList.toggle("is-active", target === "bookings");
+        if (target === "orders" && !editingOrderStatus()) loadOrders();
+        if (target === "bookings") loadBookings();
     });
 });
 
@@ -493,7 +592,7 @@ toggleCatalogButton.addEventListener("click", () => {
 // ========================================
 // Рахується з уже завантажених кешів — без додаткових API-запитів.
 
-const updateDashboardStats = function () {
+const updateStockStats = function () {
 
     const outOfStock = productsCache.filter((p) =>
         p.productType === "physical" && (p.stock === null || p.stock <= 0)
@@ -501,21 +600,8 @@ const updateDashboardStats = function () {
 
     const lowStock = productsCache.filter((p) => p.isLowStock).length;
 
-    const newOrders = ordersCache.filter((o) => o.status === "new").length;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const upcomingBookings = bookingsCache.filter((b) => {
-        if (b.status === "cancelled") return false;
-        const bookingDate = new Date(b.booking_date);
-        return bookingDate >= today;
-    }).length;
-
     statOutOfStock.textContent = outOfStock;
     statLowStock.textContent = lowStock;
-    statNewOrders.textContent = newOrders;
-    statUpcomingBookings.textContent = upcomingBookings;
 };
 
 
@@ -913,7 +999,7 @@ const loadProducts = async function () {
         const response = await adminGetProducts();
         productsCache = response.data || [];
         refreshProductsView();
-        updateDashboardStats();
+        updateStockStats();
     } catch (error) {
         console.error("Не вдалося завантажити товари:", error);
         productsTableBody.innerHTML = `<tr><td colspan="8">${escapeHtml(toUserFriendlyErrorMessage(error, "Не вдалося завантажити товари."))}</td></tr>`;
@@ -1261,6 +1347,7 @@ const renderOrdersTable = function (orders) {
                 await adminUpdateOrderStatus(order.id, { status, payment_status });
                 showUserMessage({ type: "success", message: `Статус замовлення ${order.order_code} оновлено.` });
                 loadOrders();
+                refreshBadges();
             } catch (error) {
                 console.error("Не вдалося оновити статус замовлення:", error);
                 showUserMessage({
@@ -1277,16 +1364,22 @@ const renderOrdersTable = function (orders) {
 };
 
 const loadOrders = async function () {
+    const session = dashboardSession;
+    const request = ++ordersRequest;
 
     ordersTableBody.innerHTML = `<tr><td colspan="8">Завантаження...</td></tr>`;
 
     try {
         const response = await adminGetOrders();
+        if (session !== dashboardSession || request !== ordersRequest) return;
         ordersCache = response.data || [];
+        const count = ordersCache.filter(order => order.status === "new").length;
+        setBadge(ordersBadge, count);
+        statNewOrders.textContent = count;
         renderOrdersTable(ordersCache);
-        updateDashboardStats();
 
     } catch (error) {
+        if (session !== dashboardSession || request !== ordersRequest) return;
         console.error("Не вдалося завантажити замовлення:", error);
         ordersTableBody.innerHTML = `<tr><td colspan="8">${escapeHtml(toUserFriendlyErrorMessage(error, "Не вдалося завантажити замовлення."))}</td></tr>`;
     }
@@ -1353,6 +1446,7 @@ const renderBookingsTable = function (bookings) {
                         closeConfirmModal();
                         showUserMessage({ type: "success", message: `Бронювання "${booking.booking_code}" видалено.` });
                         loadBookings();
+                        refreshBadges();
                     } catch (error) {
                         closeConfirmModal();
                         console.error("Не вдалося видалити бронювання:", error);
@@ -1370,16 +1464,20 @@ const renderBookingsTable = function (bookings) {
 };
 
 const loadBookings = async function () {
+    const session = dashboardSession;
+    const request = ++bookingsRequest;
 
     bookingsTableBody.innerHTML = `<tr><td colspan="11">Завантаження...</td></tr>`;
 
     try {
         const response = await adminGetBookings();
+        if (session !== dashboardSession || request !== bookingsRequest) return;
         bookingsCache = response.data || [];
         renderBookingsTable(bookingsCache);
-        updateDashboardStats();
+        markBookingsSeen();
 
     } catch (error) {
+        if (session !== dashboardSession || request !== bookingsRequest) return;
         console.error("Не вдалося завантажити бронювання:", error);
         bookingsTableBody.innerHTML = `<tr><td colspan="11">${escapeHtml(toUserFriendlyErrorMessage(error, "Не вдалося завантажити бронювання."))}</td></tr>`;
     }

@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 
 
-const { createOrder, getAllOrders, updateOrderStatus } = require("../controllers/orderController");
+const { createOrder, getAdminCounts, getAllOrders, updateOrderStatus } = require("../controllers/orderController");
 
 // Імпортуємо файл-охоронець з папки middleware (authSecurity.js)
 const adminAuth = require("../middleware/authSecurity");
@@ -25,6 +25,7 @@ router.post("/", orderRateLimit, createOrder);
 // 2. Маршрути для адміна: перегляд та зміна статусів (захищені за допомогою adminAuth)
 //(SECURITY): no-store — список замовлень містить ПІБ/телефони
 // клієнтів, не повинен кешуватись браузером/проксі.
+router.get("/admin/counts", adminAuth, noStoreCache, getAdminCounts);
 router.get("/admin", adminAuth, noStoreCache, getAllOrders);
 router.put("/admin/:id", adminAuth, updateOrderStatus);
 
