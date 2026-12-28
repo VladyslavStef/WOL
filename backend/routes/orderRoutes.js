@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const { prepareOrders, markRead, cleanupOrders } = require("../utils/orderLifecycle");
 
 
 const { createOrder, getAdminCounts, getAllOrders, updateOrderStatus } = require("../controllers/orderController");
@@ -25,8 +26,11 @@ router.post("/", orderRateLimit, createOrder);
 // 2. Маршрути для адміна: перегляд та зміна статусів (захищені за допомогою adminAuth)
 //(SECURITY): no-store — список замовлень містить ПІБ/телефони
 // клієнтів, не повинен кешуватись браузером/проксі.
-router.get("/admin/counts", adminAuth, noStoreCache, getAdminCounts);
-router.get("/admin", adminAuth, noStoreCache, getAllOrders);
-router.put("/admin/:id", adminAuth, updateOrderStatus);
+router.get("/cleanup", noStoreCache, cleanupOrders);
+router.use("/admin", adminAuth, noStoreCache, prepareOrders);
+router.get("/admin/counts", getAdminCounts);
+router.post("/admin/read", markRead);
+router.get("/admin", getAllOrders);
+router.put("/admin/:id", updateOrderStatus);
 
 module.exports = router;
