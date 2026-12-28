@@ -183,6 +183,28 @@ h1, summary{
     font-size: 2.1rem;
 }
 
+.admin-tab[data-tab="orders"],
+.admin-tab[data-tab="bookings"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7rem;
+}
+
+.admin-tab-count:not([hidden]) {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    min-width: 3rem;
+    height: 3rem;
+    padding: 0 0.6rem;
+    border-radius: 99rem;
+    background-color: #f09c48;
+    color: var(--neutral-bg);
+    font: 600 1.6rem/1 Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+
 .admin-tab.is-active {
     background: var(--primary-color);
     font-weight: bold;

@@ -30,6 +30,25 @@ const isValidOrderQuantity = function (quantity) {
 // ==========================================
 // 1. READ: Отримання всіх замовлень з їхніми товарами (Адмінка)
 // ==========================================
+// Counts only. Never poll the full customer and order history on a timer.
+exports.getAdminCounts = async (req, res) => {
+  const after = req.query.after || "0";
+  if (typeof after !== "string" || !/^\d{1,19}$/.test(after) || BigInt(after) > 9223372036854775807n) {
+    return res.status(400).json({ success: false, message: "Некоректний номер бронювання" });
+  }
+  const { rows } = await pool.query(`
+    SELECT
+      (SELECT count(*)::int FROM orders WHERE status = 'new') AS orders,
+      (SELECT max(id)::text FROM orders) AS "latestOrder",
+      count(*) FILTER (WHERE id > $1::bigint)::int AS bookings,
+      count(*)::int AS upcoming
+    FROM bookings
+    WHERE status IN ('pending', 'confirmed')
+      AND booking_date >= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Kyiv')::date
+  `, [after]);
+  res.json({ success: true, data: rows[0] });
+};
+
 exports.getAllOrders = async (req, res) => {
   try {
     const ordersRes = await pool.query(
